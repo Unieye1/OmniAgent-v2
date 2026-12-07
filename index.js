@@ -16,9 +16,8 @@ import { ToolNode, toolsCondition } from "@langchain/langgraph/prebuilt";
 import { tavily } from "@tavily/core";
 import { randomUUID } from "node:crypto";
 import {
-  TOOL_LIMITS,
-  MAX_TOTAL_TOOL_CALLS,
   getAvailableTools,
+  getUnavailableToolCalls,
 } from "./guardrails.js";
 
 const searchResultsById = new Map();
@@ -221,26 +220,6 @@ const githubSearchTool = tool(
 
 const tools = [webSearchTool, extractWebpageTool, githubSearchTool];
 
-const TOOL_LIMITS = {
-  webSearch: 2,
-  extractWebpage: 3,
-  searchGitHubRepositories: 2,
-};
-
-const MAX_TOTAL_TOOL_CALLS = 5;
-
-function getAvailableTools(toolCallCounts, totalToolCalls) {
-  if (totalToolCalls >= MAX_TOTAL_TOOL_CALLS) {
-    return [];
-  }
-
-  return tools.filter((tool) => {
-    const limit = TOOL_LIMITS[tool.name];
-
-    return limit !== undefined && (toolCallCounts[tool.name] ?? 0) < limit;
-  });
-}
-
 const toolNode = new ToolNode(tools);
 
 async function synthesizeFromCollectedData(messages, reason) {
@@ -342,8 +321,9 @@ async function llmNode(state) {
       response = await modelForThisStep.invoke(state.messages);
 
       // Validate tool calls before allowing execution.
-      const invalidToolCalls = (response.tool_calls ?? []).filter(
-        (call) => !availableToolNames.has(call.name),
+      const invalidToolCalls = getUnavailableToolCalls(
+        response.tool_calls ?? [],
+        availableTools,
       );
 
       if (invalidToolCalls.length > 0) {
