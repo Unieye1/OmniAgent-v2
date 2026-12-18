@@ -11,19 +11,17 @@ import {
 import { tool } from "@langchain/core/tools";
 import { SystemMessage, HumanMessage } from "@langchain/core/messages";
 import * as z from "zod";
-import { ChatGroq } from "@langchain/groq";
+import { ChatGoogleGenerativeAI } from "@langchain/google-genai";
 import { ToolNode, toolsCondition } from "@langchain/langgraph/prebuilt";
 import { tavily } from "@tavily/core";
 import { randomUUID } from "node:crypto";
-import {
-  getAvailableTools,
-  getUnavailableToolCalls,
-} from "./guardrails.js";
+import { connectMcpServers } from "./mcp-client.js";
+import { getAvailableTools, getUnavailableToolCalls } from "./guardrails.js";
 
 const searchResultsById = new Map();
 
-const model = new ChatGroq({
-  model: "openai/gpt-oss-20b",
+const model = new ChatGoogleGenerativeAI({
+  model: "gemini-3.5-flash-lite",
   temperature: 0,
 });
 const tavilyClient = tavily({
@@ -41,11 +39,23 @@ const State = new StateSchema({
         webSearch: z.number().default(0),
         extractWebpage: z.number().default(0),
         searchGitHubRepositories: z.number().default(0),
+        get_repository_info: z.number().default(0),
+        list_repository_files: z.number().default(0),
+        read_repository_file: z.number().default(0),
+        list_directory: z.number().default(0),
+        read_file: z.number().default(0),
+        search_files: z.number().default(0),
       })
       .default({
         webSearch: 0,
         extractWebpage: 0,
         searchGitHubRepositories: 0,
+        get_repository_info: 0,
+        list_repository_files: 0,
+        read_repository_file: 0,
+        list_directory: 0,
+        read_file: 0,
+        search_files: 0,
       }),
     {
       reducer: (_current, update) => update,
@@ -218,7 +228,15 @@ const githubSearchTool = tool(
   },
 );
 
-const tools = [webSearchTool, extractWebpageTool, githubSearchTool];
+// Connect to MCP server and discover tools
+const { clients, mcpTools } = await connectMcpServers();
+
+const tools = [
+  webSearchTool,
+  extractWebpageTool,
+  githubSearchTool,
+  ...mcpTools,
+];
 
 const toolNode = new ToolNode(tools);
 
@@ -261,30 +279,30 @@ async function synthesizeFromCollectedData(messages, reason) {
   // Use the original model WITHOUT binding any tools.
   const response = await model.invoke([
     new SystemMessage(`
-You are a research assistant.
+    You are a research assistant.
 
-Your research phase has ended.
+    Your research phase has ended.
 
-You MUST produce a final answer using the collected
-research below.
+    You MUST produce a final answer using the collected
+    research below.
 
-STRICT RULES:
-- Do not call tools.
-- Do not request additional searches.
-- Do not generate tool calls.
-- Use the available research results.
-- If information is incomplete, acknowledge it.
-- Provide a useful, structured final answer.
-`),
+    STRICT RULES:
+    - Do not call tools.
+    - Do not request additional searches.
+    - Do not generate tool calls.
+    - Use the available research results.
+    - If information is incomplete, acknowledge it.
+    - Provide a useful, structured final answer.
+    `),
     new HumanMessage(`
-Reason for ending research: ${reason}
+    Reason for ending research: ${reason}
 
-Collected research:
+    Collected research:
 
-${collectedData}
+    ${collectedData}
 
-Now provide your final answer.
-`),
+    Now provide your final answer.
+    `),
   ]);
 
   console.log("--- SYNTHESIS COMPLETED ---");
@@ -401,35 +419,110 @@ const graph = new StateGraph(State)
 
   .compile();
 
-const result = await graph.invoke({
-  messages: [
-    [
-      "system",
-      `You are a research assistant.
+try {
+  const result = await graph.invoke({
+    messages: [
+      [
+        "system",
 
-You have access to the following tools:
+        `You are an intelligent research assistant with access to web research, GitHub, and local filesystem tools.
 
-1. webSearch: Search the internet for relevant information.
-2. extractWebpage: Extract content from a webpage using a search result ID.
-3. searchGitHubRepositories: Search GitHub repositories for open-source projects and codebases.
+## AVAILABLE TOOLS
 
-Choose the appropriate tool based on the user's request.
+1. **webSearch:** Search the internet for relevant information.
+2. **extractWebpage:** Extract content from a webpage using a search result ID.
+3. **searchGitHubRepositories:** Discover GitHub repositories using search queries.
+4. **get_repository_info:** Retrieve metadata about a specific GitHub repository.
+5. **list_repository_files:** Explore files and directories within a remote GitHub repository.
+6. **read_repository_file:** Read the contents of a specific file in a remote GitHub repository.
+7. **list_directory:** List files and directories inside the authorized local workspace. Supports an optional directory path.
+8. **read_file:** Read the contents of a specific file inside the authorized local workspace.
+9. **search_files:** Search for files by filename inside the authorized local workspace. Supports an optional directory path.
 
-When researching open-source projects, use GitHub search.
-When researching general information, use webSearch.
-When you need more details about a webpage, use extractWebpage.
+## TOOL SELECTION
 
-You can use multiple tools when necessary.
-After gathering sufficient information, provide a clear and helpful answer.`,
+- Use webSearch for general internet research.
+- Use extractWebpage to inspect relevant web search results.
+- Use searchGitHubRepositories when discovering repositories.
+- Use get_repository_info to inspect a known remote repository.
+- Use list_repository_files to explore remote repository structure.
+- Use read_repository_file to inspect specific files in a remote repository.
+- Use list_directory to explore the local workspace.
+- Use search_files to locate files by filename in the local workspace.
+- Use read_file to inspect specific local files.
+
+## GITHUB RESEARCH WORKFLOW
+
+When the user provides a repository URL or owner/repository name:
+
+1. Retrieve repository metadata using get_repository_info.
+2. Explore its root directory using list_repository_files.
+3. Inspect relevant subdirectories when needed.
+4. Read important files using read_repository_file.
+5. Explain your findings using the retrieved information.
+
+When the user has not specified a repository:
+
+1. Discover relevant repositories using searchGitHubRepositories.
+2. Select relevant results.
+3. Follow the repository research workflow above.
+
+## LOCAL FILESYSTEM WORKFLOW
+
+When the user asks to inspect or work with a project inside the local workspace:
+
+1. Explore the workspace using list_directory.
+2. Identify relevant project directories and files.
+3. Explore relevant subdirectories using list_directory.
+4. Use search_files when you need to locate a specific file by filename.
+5. Read relevant files using read_file.
+6. Analyze the retrieved source code and provide findings.
+
+Do not assume a project or file exists in the local workspace before inspecting its structure.
+
+## IMPORTANT GUIDELINES
+
+- Prefer GitHub MCP tools for remote GitHub repository research instead of web search.
+- Prefer filesystem MCP tools for inspecting local workspace files.
+- Never assume a remote GitHub repository is available in the local workspace.
+- Never assume a local file exists before checking.
+- Use exact file paths returned by the respective listing or search tools.
+- Never attempt to access paths outside the authorized workspace.
+- Do not read unnecessary files.
+- Avoid repeating tool calls when previous results contain the required information.
+- You may combine different tools when necessary.
+- Never invent repository details or file contents.
+- Respect tool availability and execution limits.
+
+After gathering sufficient information, provide a clear, structured, and helpful answer supported by the retrieved data.`,
+      ],
+      [
+        "human",
+        `Analyze my local calculator project and the GitHub repository unieye1/DocuMind.
+
+Inspect the local calculator implementation and the remote repository's metadata, root directory structure, and README.
+
+Provide:
+1. A summary of the local calculator implementation.
+2. An overview of the remote repository.
+3. A comparison of their architectures and purposes.
+4. Recommendations for improving the local calculator project.
+
+Use actual retrieved information as evidence. Do not invent missing details.
+
+Do not modify files or execute code.`,
+      ],
     ],
-    [
-      "human",
-      "Research about this repo by using github search tool and  tell me what this does https://github.com/unieye1/documind ",
-    ],
-  ],
-});
+  });
 
-const finalMessage = result.messages.at(-1);
+  const finalMessage = result.messages.at(-1);
 
-console.log("\n--- FINAL ANSWER ---\n");
-console.log(finalMessage.content);
+  console.log("\n--- FINAL ANSWER ---\n");
+  console.log(finalMessage.content);
+} finally {
+  console.log("\nClosing GitHub MCP connection...");
+
+  await Promise.all(clients.map((client) => client.close()));
+
+  console.log("GitHub MCP connection closed.");
+}
