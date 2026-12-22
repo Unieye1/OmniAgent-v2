@@ -11,9 +11,10 @@ export const TOOL_LIMITS = {
   list_directory: 3,
   read_file: 3,
   search_files: 2,
+  execute_code: 2,
 };
 
-export const MAX_TOTAL_TOOL_CALLS = 5;
+export const MAX_TOTAL_TOOL_CALLS = 8;
 
 export function getAvailableTools(tools, toolCallCounts, totalToolCalls) {
   if (totalToolCalls >= MAX_TOTAL_TOOL_CALLS) {

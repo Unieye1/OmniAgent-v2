@@ -14,6 +14,11 @@ export async function connectMcpServers() {
     version: "1.0.0",
   });
 
+  const codeExecutionClient = new Client({
+    name: "omniagent-v2-code-execution",
+    version: "1.0.0",
+  });
+
   try {
     // 1. Connect to GitHub MCP server
     const githubTransport = new StdioClientTransport({
@@ -33,7 +38,18 @@ export async function connectMcpServers() {
     await filesystemClient.connect(filesystemTransport);
     console.log("Connected to Filesystem MCP server!");
 
-    // 3. Discover tools from both servers
+
+    // 3. Connect to Code Execution MCP server
+const codeExecutionTransport = new StdioClientTransport({
+  command: "node",
+  args: ["./code-execution-mcp-server/dist/index.js"],
+});
+
+await codeExecutionClient.connect(codeExecutionTransport);
+
+console.log("Connected to Code Execution MCP server!");
+
+    // Discover tools from both servers
     const githubTools = await loadMcpTools(
       "github",
       githubClient
@@ -43,11 +59,17 @@ export async function connectMcpServers() {
       "filesystem",
       filesystemClient
     );
+    
+    const codeExecutionTools = await loadMcpTools(
+    "code-execution",
+    codeExecutionClient
+    );
 
-    // 4. Combine all MCP tools
+    //  Combine all MCP tools
     const mcpTools = [
       ...githubTools,
       ...filesystemTools,
+      ...codeExecutionTools,
     ];
 
     console.log("\nAll MCP tools:");
@@ -57,15 +79,20 @@ export async function connectMcpServers() {
     }
 
     return {
-      clients: [githubClient, filesystemClient],
+      clients: [
+  githubClient,
+  filesystemClient,
+  codeExecutionClient,
+],
       mcpTools,
     };
 
   } catch (error) {
     await Promise.allSettled([
-      githubClient.close(),
-      filesystemClient.close(),
-    ]);
+  githubClient.close(),
+  filesystemClient.close(),
+  codeExecutionClient.close(),
+]);
 
     throw error;
   }

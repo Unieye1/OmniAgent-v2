@@ -80,14 +80,14 @@ server.registerTool(
   "read_file",
   {
     description: "Read the contents of a file inside the authorized workspace.",
-    inputSchema: {
+    inputSchema: z.object({
       path: z
         .string()
         .min(1)
         .describe(
           "Relative file path inside the workspace, e.g. backend/server.js",
         ),
-    },
+    }),
   },
   async ({ path: relativePath }) => {
     try {
@@ -127,27 +127,29 @@ server.registerTool(
   },
 );
 
-
 server.registerTool(
   "search_files",
   {
     description:
-      "Recursively search for files by filename inside the authorized workspace.",
-    inputSchema: {
-      query: z.string().min(1).describe(
-        "Filename or partial filename to search for."
-      ),
-      path: z.string().optional().describe(
-        "Optional relative directory to search inside. Defaults to workspace root."
-      ),
-    },
+      "Recursively search for files by filename inside the authorized workspace. " +
+      "The query argument is required and must contain a filename or partial filename. " +
+      "Use list_directory when you want to explore directory contents instead of searching by filename.",
+    inputSchema: z.object({
+      query: z
+        .string()
+        .min(1)
+        .describe("Filename or partial filename to search for."),
+      path: z
+        .string()
+        .optional()
+        .describe(
+          "Optional relative directory to search inside. Defaults to workspace root.",
+        ),
+    }),
   },
   async ({ query, path: relativePath = "" }) => {
     try {
-      const searchRoot = path.resolve(
-        WORKSPACE_ROOT,
-        relativePath
-      );
+      const searchRoot = path.resolve(WORKSPACE_ROOT, relativePath);
 
       // Prevent directory traversal
       if (
@@ -174,9 +176,7 @@ server.registerTool(
 
           if (entry.isDirectory()) {
             // Skip dependency and generated directories
-            if (
-              [".git", "node_modules", "dist"].includes(entry.name)
-            ) {
+            if ([".git", "node_modules", "dist"].includes(entry.name)) {
               continue;
             }
 
@@ -185,9 +185,7 @@ server.registerTool(
             entry.isFile() &&
             entry.name.toLowerCase().includes(query.toLowerCase())
           ) {
-            matches.push(
-              path.relative(WORKSPACE_ROOT, fullPath)
-            );
+            matches.push(path.relative(WORKSPACE_ROOT, fullPath));
           }
         }
       }
@@ -206,7 +204,7 @@ server.registerTool(
                 truncated: matches.length === MAX_RESULTS,
               },
               null,
-              2
+              2,
             ),
           },
         ],
@@ -224,9 +222,8 @@ server.registerTool(
         isError: true,
       };
     }
-  }
+  },
 );
-
 
 // Start MCP server over stdio
 void serveStdio(() => server);

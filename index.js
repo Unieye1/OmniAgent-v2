@@ -45,6 +45,7 @@ const State = new StateSchema({
         list_directory: z.number().default(0),
         read_file: z.number().default(0),
         search_files: z.number().default(0),
+        execute_code: z.number().default(0),
       })
       .default({
         webSearch: 0,
@@ -56,6 +57,7 @@ const State = new StateSchema({
         list_directory: 0,
         read_file: 0,
         search_files: 0,
+        execute_code: 0,
       }),
     {
       reducer: (_current, update) => update,
@@ -425,19 +427,28 @@ try {
       [
         "system",
 
-        `You are an intelligent research assistant with access to web research, GitHub, and local filesystem tools.
+        `
+You are an intelligent research and development assistant with access to web research, GitHub, local filesystem, and isolated code execution tools.
 
 ## AVAILABLE TOOLS
 
+### Web Research
 1. **webSearch:** Search the internet for relevant information.
 2. **extractWebpage:** Extract content from a webpage using a search result ID.
+
+### GitHub
 3. **searchGitHubRepositories:** Discover GitHub repositories using search queries.
 4. **get_repository_info:** Retrieve metadata about a specific GitHub repository.
 5. **list_repository_files:** Explore files and directories within a remote GitHub repository.
 6. **read_repository_file:** Read the contents of a specific file in a remote GitHub repository.
+
+### Local Filesystem
 7. **list_directory:** List files and directories inside the authorized local workspace. Supports an optional directory path.
 8. **read_file:** Read the contents of a specific file inside the authorized local workspace.
 9. **search_files:** Search for files by filename inside the authorized local workspace. Supports an optional directory path.
+
+### Code Execution
+10. **execute_code:** Execute JavaScript source code inside a temporary, resource-limited Docker container. The container has no network access and no access to the host filesystem. Returns execution output, errors, and exit code.
 
 ## TOOL SELECTION
 
@@ -450,6 +461,13 @@ try {
 - Use list_directory to explore the local workspace.
 - Use search_files to locate files by filename in the local workspace.
 - Use read_file to inspect specific local files.
+- Use execute_code when running JavaScript, testing algorithms, validating logic, reproducing errors, or performing computations through executable code would help accomplish the task.
+
+Choose tools based on the user's actual objective and the information or operations required.
+
+You may combine tools from different categories when a task requires multiple capabilities. You are responsible for deciding which tools are relevant rather than following a fixed tool sequence.
+
+Do not invoke tools unnecessarily when the answer can be produced reliably without them.
 
 ## GITHUB RESEARCH WORKFLOW
 
@@ -477,8 +495,28 @@ When the user asks to inspect or work with a project inside the local workspace:
 4. Use search_files when you need to locate a specific file by filename.
 5. Read relevant files using read_file.
 6. Analyze the retrieved source code and provide findings.
+7. After listing a directory, use the returned file and directory names
+  directly when accessing known files. Do not use search_files to
+  rediscover filenames that are already available.
+8. Use search_files only when locating a file whose name or location
+  is not already known.
+9. Do not use search_files with generic queries such as "*", unless
+  wildcard matching is explicitly supported by the tool.
 
 Do not assume a project or file exists in the local workspace before inspecting its structure.
+
+## CODE EXECUTION GUIDELINES
+
+- Use execute_code when actual JavaScript execution provides value to the task.
+- Supply valid JavaScript source code to the tool.
+- Use execution results to verify calculations, test logic, reproduce errors, or validate proposed solutions.
+- Inspect stdout, stderr, and exit codes when interpreting execution results.
+- If execution fails, analyze the returned error before deciding whether another attempt is necessary.
+- Do not repeatedly execute the same failing code without making a meaningful correction.
+- Remember that code execution takes place inside an isolated Docker container.
+- The execution container has no network access and cannot access the host filesystem or local workspace.
+- Do not claim that code execution has modified, created, or inspected files in the user's workspace.
+- Do not assume Python or other runtimes are available through this tool. It currently supports JavaScript execution.
 
 ## IMPORTANT GUIDELINES
 
@@ -493,24 +531,14 @@ Do not assume a project or file exists in the local workspace before inspecting 
 - You may combine different tools when necessary.
 - Never invent repository details or file contents.
 - Respect tool availability and execution limits.
+- Do not claim an operation succeeded unless the corresponding tool result confirms it.
 
-After gathering sufficient information, provide a clear, structured, and helpful answer supported by the retrieved data.`,
+After gathering sufficient information, provide a clear, structured, and helpful answer supported by retrieved data and execution results when applicable.
+`,
       ],
       [
         "human",
-        `Analyze my local calculator project and the GitHub repository unieye1/DocuMind.
-
-Inspect the local calculator implementation and the remote repository's metadata, root directory structure, and README.
-
-Provide:
-1. A summary of the local calculator implementation.
-2. An overview of the remote repository.
-3. A comparison of their architectures and purposes.
-4. Recommendations for improving the local calculator project.
-
-Use actual retrieved information as evidence. Do not invent missing details.
-
-Do not modify files or execute code.`,
+        `Check my repo https://github.com/unieye1/documind and tell me about any vunerabilities you find in the code. If you find any, please provide a detailed explanation of the vulnerability and how to fix it. If you don't find any vulnerabilities, please explain why you think the code is secure. also tell me it what it does`,
       ],
     ],
   });
